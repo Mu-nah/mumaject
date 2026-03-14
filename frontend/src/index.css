@@ -1,0 +1,95 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    @apply m-0 bg-ink-50 text-ink-700 antialiased;
+    font-family: "DM Sans", "Segoe UI", sans-serif;
+  }
+
+  .dark body {
+    @apply bg-ink-800 text-ink-100;
+  }
+}
+
+@layer components {
+  .card {
+    @apply rounded-2xl border border-ink-100 bg-white shadow-sm dark:border-ink-600 dark:bg-ink-700;
+  }
+
+  .input {
+    @apply w-full rounded-xl border border-ink-200 bg-white px-3 py-2 text-sm text-ink-700 outline-none transition focus:border-sage-400 focus:ring-2 focus:ring-sage-100 dark:border-ink-500 dark:bg-ink-800 dark:text-ink-100 dark:focus:ring-ink-600;
+  }
+
+  .btn-primary {
+    @apply inline-flex items-center gap-2 rounded-xl bg-sage-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-sage-700;
+  }
+
+  .btn-secondary {
+    @apply inline-flex items-center gap-2 rounded-xl border border-ink-200 bg-white px-4 py-2 text-sm font-semibold text-ink-600 transition hover:bg-ink-50 dark:border-ink-500 dark:bg-ink-700 dark:text-ink-100 dark:hover:bg-ink-600;
+  }
+
+  .section-title {
+    @apply font-display text-2xl font-bold tracking-tight text-ink-800 dark:text-ink-100;
+  }
+
+  .badge {
+    @apply inline-flex items-center rounded-full px-2 py-1 text-xs font-medium capitalize;
+  }
+
+  .badge-pending {
+    @apply badge bg-amber-100 text-amber-700;
+  }
+
+  .badge-completed {
+    @apply badge bg-emerald-100 text-emerald-700;
+  }
+
+  .badge-declined {
+    @apply badge bg-red-100 text-red-700;
+  }
+
+  .badge-expired {
+    @apply badge bg-ink-100 text-ink-500;
+  }
+}
+
+@layer utilities {
+  .animate-fade-up {
+    animation: fade-up 0.3s ease-out;
+  }
+}
+
+@keyframes fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Global dark-mode utility remapping for existing ink classes across pages */
+.dark .text-ink-800 { color: #f7f8fa !important; }
+.dark .text-ink-700 { color: #eceff3 !important; }
+.dark .text-ink-600 { color: #dde3ea !important; }
+.dark .text-ink-500 { color: #bac5d3 !important; }
+.dark .text-ink-400 { color: #a8b4c4 !important; }
+.dark .text-ink-300 { color: #96a3b6 !important; }
+
+.dark .bg-white { background-color: #2b3342 !important; }
+.dark .bg-white\/90 { background-color: rgb(43 51 66 / 0.9) !important; }
+.dark .bg-ink-50 { background-color: #2b3342 !important; }
+.dark .bg-ink-100 { background-color: #3e4759 !important; }
+
+.dark .border-ink-100 { border-color: #3e4759 !important; }
+.dark .border-ink-200 { border-color: #596379 !important; }
+.dark .border-ink-300 { border-color: #7f8ba1 !important; }
+
+.dark input::placeholder,
+.dark textarea::placeholder {
+  color: #9aa7ba !important;
+}

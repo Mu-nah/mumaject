@@ -1,0 +1,18 @@
+fastapi
+uvicorn[standard]
+python-multipart
+pydantic[email]
+
+# Converter dependencies
+pillow
+pypdf
+pdf2docx
+tabula-py
+pandas
+openpyxl
+python-dotenv
+httpx
+google-auth
+python-docx
+reportlab
+pytesseract
