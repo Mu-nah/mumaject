@@ -385,7 +385,7 @@ export default function App() {
             <p className="font-display text-sm font-bold leading-tight">
               Muma <span className="text-primary">Office</span>
             </p>
-            <p className="text-xs text-muted-foreground whitespace-normal break-words">One suite, endless possibilities</p>
+            <p className="text-xs text-muted-foreground whitespace-nowrap">All docs. One place.</p>
           </div>
         </div>
 
