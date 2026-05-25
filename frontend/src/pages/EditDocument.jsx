@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Document, Page, pdfjs } from 'react-pdf'
-import toast from 'react-hot-toast'
+import toast from '../utils/toast'
 import {
   Download,
   Loader2,
   PenLine,
   SendHorizonal,
+  Sparkles,
   Type,
   Square,
   Circle,
@@ -13,7 +14,7 @@ import {
   MoveDiagonal2,
 } from 'lucide-react'
 import DropZone from '../components/DropZone'
-import { dsCreateTemplate, editorAnnotatePdfBlob, editorExtractText, editorRenderBlob } from '../utils/api'
+import { aiWriteAssist, dsCreateTemplate, editorAnnotatePdfBlob, editorExtractText, editorRenderBlob } from '../utils/api'
 
 import 'react-pdf/dist/Page/AnnotationLayer.css'
 import 'react-pdf/dist/Page/TextLayer.css'
@@ -33,6 +34,16 @@ const FONT_OPTIONS = [
   { label: 'Sans (Helvetica)', value: 'Helvetica', preview: 'Helvetica, Arial, sans-serif' },
   { label: 'Serif (Times)', value: 'Times-Roman', preview: '"Times New Roman", Times, serif' },
   { label: 'Mono (Courier)', value: 'Courier', preview: '"Courier New", Courier, monospace' },
+]
+
+const AI_ACTIONS = [
+  { id: 'improve',     label: 'Improve'     },
+  { id: 'formal',      label: 'Formal'      },
+  { id: 'casual',      label: 'Casual'      },
+  { id: 'shorten',     label: 'Shorten'     },
+  { id: 'expand',      label: 'Expand'      },
+  { id: 'fix_grammar', label: 'Fix Grammar' },
+  { id: 'translate',   label: 'Translate…'  },
 ]
 const getFontPreview = (fontFamily) => FONT_OPTIONS.find((option) => option.value === fontFamily)?.preview || FONT_OPTIONS[0].preview
 
@@ -83,6 +94,30 @@ export default function EditDocument({ onNavigate }) {
   const pdfViewportRef = useRef(null)
   const inlineEditorRef = useRef(null)
   const [pdfRenderWidth, setPdfRenderWidth] = useState(900)
+
+  const [aiWorking,     setAiWorking]     = useState('')
+  const [showTranslate, setShowTranslate] = useState(false)
+  const [translateLang, setTranslateLang] = useState('')
+
+  const handleAiAssist = async (action) => {
+    if (!documentText.trim()) return
+    if (action === 'translate' && !showTranslate) {
+      setShowTranslate(true)
+      return
+    }
+    setAiWorking(action)
+    try {
+      const lang = action === 'translate' ? translateLang.trim() || 'French' : 'English'
+      const resp = await aiWriteAssist(documentText, action, lang)
+      setDocumentText(resp.data?.result || documentText)
+      if (action === 'translate') setShowTranslate(false)
+      toast.success('Done')
+    } catch (err) {
+      toast.error(err.response?.data?.detail || 'AI assist failed — check ANTHROPIC_API_KEY')
+    } finally {
+      setAiWorking('')
+    }
+  }
 
   const isPdfMode = sourceExt === '.pdf'
   const hasLoadedDocument = useMemo(() => {
@@ -478,6 +513,50 @@ export default function EditDocument({ onNavigate }) {
                 placeholder="edited-document"
               />
             </div>
+
+            {/* AI Writing Assistant — text mode only */}
+            {!isPdfMode && documentText.trim() && (
+              <div className="mt-4 rounded-xl border border-border bg-secondary/30 p-3">
+                <p className="mb-2 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  <Sparkles className="h-3.5 w-3.5 text-primary" />
+                  AI Writing Assistant
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {AI_ACTIONS.map(({ id, label }) => (
+                    <button
+                      key={id}
+                      type="button"
+                      onClick={() => handleAiAssist(id)}
+                      disabled={Boolean(aiWorking)}
+                      className="rounded-lg border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground transition-smooth hover:border-primary/30 hover:bg-primary/10 hover:text-primary disabled:opacity-50"
+                    >
+                      {aiWorking === id
+                        ? <span className="flex items-center gap-1"><Loader2 className="h-3 w-3 animate-spin" />{label}</span>
+                        : label}
+                    </button>
+                  ))}
+                </div>
+                {showTranslate && (
+                  <div className="mt-2 flex gap-2">
+                    <input
+                      className="input flex-1 py-1.5 text-sm"
+                      placeholder="Target language (e.g. French)"
+                      value={translateLang}
+                      onChange={(e) => setTranslateLang(e.target.value)}
+                      onKeyDown={(e) => e.key === 'Enter' && handleAiAssist('translate')}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => handleAiAssist('translate')}
+                      disabled={!translateLang.trim() || Boolean(aiWorking)}
+                      className="btn-primary px-3 py-1.5 text-xs disabled:opacity-50"
+                    >
+                      Go
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
 
             {isPdfMode && files.length > 0 && (
               <div className="mt-4 rounded-xl border border-ink-100 bg-ink-50 p-3">

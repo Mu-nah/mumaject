@@ -2,27 +2,28 @@ import { useEffect, useRef, useState } from 'react'
 import { dsGetTemplates, dsCreateTemplate, dsDeleteTemplate, dsDownloadTemplate } from '../utils/api'
 import DropZone from '../components/DropZone'
 import TemplateFieldEditor from '../components/TemplateFieldEditor'
-import toast from 'react-hot-toast'
+import toast from '../utils/toast'
+import { confirm } from '../utils/confirm'
 import { Plus, Trash2, Search, Download, FileText, Loader2, PenSquare } from 'lucide-react'
 import { formatDistanceToNow } from 'date-fns'
 
 export default function Templates({ identity, onRequireAuth }) {
   const isProfile = identity?.mode === 'profile'
-  const [templates, setTemplates] = useState([])
-  const [loading, setLoading] = useState(true)
-  const [search, setSearch] = useState('')
-  const [files, setFiles] = useState([])
-  const [uploading, setUploading] = useState(false)
-  const [templateName, setTemplateName] = useState('')
-  const [showUpload, setShowUpload] = useState(false)
+  const [templates,     setTemplates]     = useState([])
+  const [loading,       setLoading]       = useState(true)
+  const [search,        setSearch]        = useState('')
+  const [files,         setFiles]         = useState([])
+  const [uploading,     setUploading]     = useState(false)
+  const [templateName,  setTemplateName]  = useState('')
+  const [showUpload,    setShowUpload]    = useState(false)
   const [editingTemplate, setEditingTemplate] = useState(null)
   const isFirstLoadRef = useRef(true)
 
   const loadTemplates = async ({ silent = false } = {}) => {
     try {
       setLoading(true)
-      const response = await dsGetTemplates(search)
-      const payload = response.data?.data ?? response.data ?? []
+      const res = await dsGetTemplates(search)
+      const payload = res.data?.data ?? res.data ?? []
       setTemplates(Array.isArray(payload) ? payload : [])
     } catch {
       if (!silent) toast.error('Failed to load templates')
@@ -32,65 +33,41 @@ export default function Templates({ identity, onRequireAuth }) {
   }
 
   useEffect(() => {
-    if (!isProfile) {
-      setTemplates([])
-      setLoading(false)
-      return
-    }
     const silent = isFirstLoadRef.current
     isFirstLoadRef.current = false
     loadTemplates({ silent })
-  }, [search, isProfile])
+  }, [search])
 
   const handleUpload = async () => {
-    if (!isProfile) {
-      toast.error('Sign in to save templates')
-      onRequireAuth?.('signup')
-      return
-    }
     if (!files.length) return toast.error('Select a file first')
-
     setUploading(true)
-    const formData = new FormData()
-    formData.append('file', files[0])
-    if (templateName) formData.append('name', templateName)
-
+    const fd = new FormData()
+    fd.append('file', files[0])
+    if (templateName) fd.append('name', templateName)
     try {
-      await dsCreateTemplate(formData)
+      await dsCreateTemplate(fd)
       toast.success('Template created')
-      setFiles([])
-      setTemplateName('')
-      setShowUpload(false)
+      setFiles([]); setTemplateName(''); setShowUpload(false)
       loadTemplates()
-    } catch (error) {
-      toast.error(error.response?.data?.detail || 'Upload failed')
+    } catch (err) {
+      toast.error(err.response?.data?.detail || 'Upload failed')
     } finally {
       setUploading(false)
     }
   }
 
   const handleDelete = async (id, name) => {
-    if (!isProfile) {
-      toast.error('Sign in to manage templates')
-      onRequireAuth?.('login')
-      return
-    }
-    if (!window.confirm(`Delete "${name}"?`)) return
-
+    if (!await confirm(`Delete "${name}"?`)) return
     try {
       await dsDeleteTemplate(id)
       toast.success('Template deleted')
       loadTemplates()
-    } catch (error) {
-      toast.error(error.response?.data?.detail || 'Delete failed')
+    } catch (err) {
+      toast.error(err.response?.data?.detail || 'Delete failed')
     }
   }
 
   const handleDownload = async (template) => {
-    if (!isProfile) {
-      toast.error('Guest mode does not save templates')
-      return
-    }
     try {
       await dsDownloadTemplate(template.id, template.original_filename || `${template.name}.pdf`)
     } catch {
@@ -101,26 +78,25 @@ export default function Templates({ identity, onRequireAuth }) {
   return (
     <>
       <div className="animate-fade-up py-6">
-        <div className="mb-8 flex items-center justify-between">
+        {/* Header */}
+        <div className="mb-8 flex items-start justify-between gap-4">
           <div>
             <h1 className="section-title">Templates</h1>
-            <p className="mt-1 text-sm text-ink-400">Upload PDFs and drag fields onto pages for your signers</p>
+            <p className="mt-1 text-sm text-muted-foreground">Upload PDFs and drag fields onto pages for your signers</p>
           </div>
-          <button onClick={() => (isProfile ? setShowUpload(!showUpload) : onRequireAuth?.('signup'))} className="btn-primary">
+          <button
+            onClick={() => setShowUpload(!showUpload)}
+            className="btn-primary shrink-0"
+          >
             <Plus className="h-4 w-4" />
             New Template
           </button>
         </div>
 
-        {!isProfile && (
-          <div className="card mb-6 p-4">
-            <p className="text-sm text-ink-500">Guest mode is active. Templates are not saved unless you sign in.</p>
-          </div>
-        )}
-
-        {showUpload && isProfile && (
+        {/* Upload panel */}
+        {showUpload && (
           <div className="card mb-6 p-6 animate-fade-up">
-            <h2 className="mb-4 font-display text-lg font-semibold text-ink-800">Upload PDF Template</h2>
+            <h2 className="mb-4 font-display text-lg font-semibold">Upload PDF Template</h2>
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
               <DropZone
                 onDrop={setFiles}
@@ -130,90 +106,101 @@ export default function Templates({ identity, onRequireAuth }) {
                 label="Drop your PDF here"
                 hint="Only PDF files are accepted"
               />
-
               <div className="space-y-4">
-                <label className="block text-sm font-display font-medium text-ink-600">Template Name (optional)</label>
-                <input
-                  className="input"
-                  placeholder="e.g. NDA Agreement"
-                  value={templateName}
-                  onChange={(event) => setTemplateName(event.target.value)}
-                />
-                <p className="text-xs text-ink-400">After upload, click Edit Fields to drag and place signer fields.</p>
-                <div className="flex gap-3 pt-2">
+                <div>
+                  <label className="mb-1 block text-sm font-medium text-muted-foreground">Template Name (optional)</label>
+                  <input
+                    className="input"
+                    placeholder="e.g. NDA Agreement"
+                    value={templateName}
+                    onChange={(e) => setTemplateName(e.target.value)}
+                  />
+                </div>
+                <p className="text-xs text-muted-foreground">After upload, click Edit Fields to drag and place signer fields.</p>
+                <div className="flex gap-3 pt-1">
                   <button onClick={handleUpload} disabled={uploading} className="btn-primary">
                     {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
-                    {uploading ? 'Uploading...' : 'Create Template'}
+                    {uploading ? 'Uploading…' : 'Create Template'}
                   </button>
-                  <button onClick={() => setShowUpload(false)} className="btn-secondary">
-                    Cancel
-                  </button>
+                  <button onClick={() => setShowUpload(false)} className="btn-secondary">Cancel</button>
                 </div>
               </div>
             </div>
           </div>
         )}
 
+        {/* Search */}
         <div className="relative mb-6">
-          <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-300" />
+          <Search className="absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <input
             className="input pl-10"
-            placeholder="Search templates..."
+            placeholder="Search templates…"
             value={search}
-            onChange={(event) => setSearch(event.target.value)}
+            onChange={(e) => setSearch(e.target.value)}
           />
         </div>
 
+        {/* List */}
         {loading ? (
           <div className="flex items-center justify-center py-20">
-            <Loader2 className="h-6 w-6 animate-spin text-ink-400" />
+            <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
           </div>
         ) : templates.length === 0 ? (
-          <div className="card flex min-h-[320px] items-center justify-center py-16 text-center">
-            <div>
-              <FileText className="mx-auto mb-3 h-10 w-10 text-ink-200" />
-              <p className="font-display text-ink-400">No templates yet</p>
-              <p className="mt-1 text-sm text-ink-300">Upload a PDF to get started</p>
+          <div className="card flex min-h-[300px] flex-col items-center justify-center gap-3 py-16 text-center">
+            <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-hero shadow-glow">
+              <FileText className="h-8 w-8 text-primary-foreground" />
             </div>
+            <p className="font-display font-semibold text-foreground">No templates yet</p>
+            <p className="text-sm text-muted-foreground">Upload a PDF to get started</p>
+            <button onClick={() => setShowUpload(true)} className="btn-primary mt-2">
+              <Plus className="h-4 w-4" />
+              Upload Template
+            </button>
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {templates.map((template) => (
-              <div key={template.id} className="card group p-5 transition-shadow hover:shadow-md">
-                <div className="mb-3 flex items-start justify-between">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-ink-50">
-                    <FileText className="h-5 w-5 text-sage-600" />
+              <div key={template.id} className="card group flex flex-col gap-4 p-5 transition-smooth hover:-translate-y-1 hover:shadow-elegant">
+                <div className="flex items-start justify-between">
+                  <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-hero shadow-soft group-hover:scale-110 transition-smooth">
+                    <FileText className="h-5 w-5 text-primary-foreground" />
                   </div>
-                  <div className="flex gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+                  <div className="flex gap-1 opacity-0 transition-smooth group-hover:opacity-100">
                     <button
                       onClick={() => setEditingTemplate(template)}
-                      className="rounded-lg p-1.5 text-ink-400 transition-colors hover:bg-indigo-50 hover:text-indigo-600"
+                      className="rounded-lg p-1.5 text-muted-foreground transition-smooth hover:bg-violet-50 hover:text-violet-600 dark:hover:bg-violet-900/20"
                       title="Edit fields"
                     >
                       <PenSquare className="h-4 w-4" />
                     </button>
                     <button
                       onClick={() => handleDownload(template)}
-                      className="rounded-lg p-1.5 text-ink-400 transition-colors hover:bg-sage-50 hover:text-sage-600"
-                      title="Download template"
+                      className="rounded-lg p-1.5 text-muted-foreground transition-smooth hover:bg-primary/10 hover:text-primary"
+                      title="Download"
                     >
                       <Download className="h-4 w-4" />
                     </button>
                     <button
                       onClick={() => handleDelete(template.id, template.name)}
-                      className="rounded-lg p-1.5 text-ink-400 transition-colors hover:bg-red-50 hover:text-red-600"
+                      className="rounded-lg p-1.5 text-muted-foreground transition-smooth hover:bg-destructive/10 hover:text-destructive"
+                      title="Delete"
                     >
                       <Trash2 className="h-4 w-4" />
                     </button>
                   </div>
                 </div>
-                <h3 className="mb-1 truncate font-display text-sm font-semibold leading-snug text-ink-800">{template.name}</h3>
-                <p className="font-mono text-xs text-ink-400">
-                  {template.created_at
-                    ? formatDistanceToNow(new Date(template.created_at), { addSuffix: true })
-                    : 'Unknown date'}
-                </p>
-                <p className="mt-2 text-xs text-ink-500">{template.fields?.length || 0} field(s)</p>
+
+                <div>
+                  <h3 className="truncate font-display text-sm font-semibold leading-snug text-foreground">
+                    {template.name}
+                  </h3>
+                  <p className="mt-1 font-mono text-xs text-muted-foreground">
+                    {template.created_at
+                      ? formatDistanceToNow(new Date(template.created_at), { addSuffix: true })
+                      : 'Unknown date'}
+                  </p>
+                  <p className="mt-1.5 text-xs text-muted-foreground">{template.fields?.length || 0} field(s)</p>
+                </div>
               </div>
             ))}
           </div>

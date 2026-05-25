@@ -14,8 +14,6 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
-from google.auth.transport import requests as google_requests
-from google.oauth2 import id_token as google_id_token
 from pydantic import BaseModel, EmailStr, Field
 
 router = APIRouter()
@@ -503,11 +501,15 @@ def google_auth(payload: GoogleAuthPayload, user_id: str = Depends(get_user_id))
         raise HTTPException(status_code=500, detail="Google auth is not configured on server")
 
     try:
+        from google.auth.transport import requests as google_requests
+        from google.oauth2 import id_token as google_id_token
         claims = google_id_token.verify_oauth2_token(
             payload.id_token,
             google_requests.Request(),
             audience=client_id,
         )
+    except ImportError:
+        raise HTTPException(status_code=500, detail="Google auth library not installed on server")
     except Exception:
         raise HTTPException(status_code=401, detail="Invalid Google token")
 

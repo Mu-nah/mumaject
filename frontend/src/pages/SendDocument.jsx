@@ -1,98 +1,105 @@
 import { useEffect, useState } from 'react'
 import { dsGetTemplates, dsCreateSubmission } from '../utils/api'
-import toast from 'react-hot-toast'
-import { Send, Plus, Trash2, Loader2, ChevronDown } from 'lucide-react'
+import { sbGetUserPlan, sbGetMonthlyUsage, sbIncrementUsage } from '../utils/supabase'
+import toast from '../utils/toast'
+import { Send, Plus, Trash2, Loader2, ChevronDown, Zap } from 'lucide-react'
+
+const FREE_LIMIT = 5
 
 export default function SendDocument({ identity, onRequireAuth }) {
-  const isProfile = identity?.mode === 'profile'
-  const [templates, setTemplates] = useState([])
+  const [templates,        setTemplates]        = useState([])
   const [selectedTemplate, setSelectedTemplate] = useState('')
-  const [message, setMessage] = useState('')
-  const [signers, setSigners] = useState([{ name: '', email: '', role: '' }])
-  const [sending, setSending] = useState(false)
+  const [message,          setMessage]          = useState('')
+  const [signers,          setSigners]          = useState([{ name: '', email: '', role: '' }])
+  const [sending,          setSending]          = useState(false)
   const [loadingTemplates, setLoadingTemplates] = useState(true)
   const [sendEmailInvites, setSendEmailInvites] = useState(true)
-  const [preserveOrder, setPreserveOrder] = useState(false)
-  const selectedTemplateObj = templates.find((item) => String(item.id) === String(selectedTemplate))
-  const templateParties = selectedTemplateObj?.parties?.length ? selectedTemplateObj.parties : []
+  const [preserveOrder,    setPreserveOrder]    = useState(false)
+  const [usageCount,       setUsageCount]       = useState(null)
+  const [userPlan,         setUserPlan]         = useState('free')
+
+  const selectedTemplateObj = templates.find((t) => String(t.id) === String(selectedTemplate))
+  const templateParties     = selectedTemplateObj?.parties?.length ? selectedTemplateObj.parties : []
 
   useEffect(() => {
-    if (!isProfile) {
-      setTemplates([])
-      setLoadingTemplates(false)
-      return
-    }
     dsGetTemplates()
-      .then((response) => setTemplates(response.data?.data || response.data || []))
+      .then((res) => setTemplates(res.data?.data || res.data || []))
       .catch(() => toast.error('Failed to load templates'))
       .finally(() => setLoadingTemplates(false))
-  }, [isProfile])
+  }, [])
+
+  useEffect(() => {
+    if (identity?.mode !== 'profile') return
+    const userId = identity.userId
+    Promise.all([sbGetUserPlan(userId), sbGetMonthlyUsage(userId)]).then(([plan, count]) => {
+      setUserPlan(plan)
+      setUsageCount(count)
+    }).catch(() => {})
+  }, [identity?.mode, identity?.userId])
 
   useEffect(() => {
     if (!selectedTemplate) return
-    const template = templates.find((item) => String(item.id) === String(selectedTemplate))
-    const parties = template?.parties?.length ? template.parties : ['First Party']
+    const template = templates.find((t) => String(t.id) === String(selectedTemplate))
+    const parties  = template?.parties?.length ? template.parties : ['First Party']
     setSigners(parties.map((party) => ({ name: '', email: '', role: party })))
   }, [selectedTemplate, templates])
 
-  const addSigner = () => setSigners([...signers, { name: '', email: '', role: '' }])
-
-  const removeSigner = (index) =>
-    setSigners(signers.filter((_, currentIndex) => currentIndex !== index))
-
-  const updateSigner = (index, field, value) =>
-    setSigners(signers.map((signer, currentIndex) => (currentIndex === index ? { ...signer, [field]: value } : signer)))
+  const addSigner    = () => setSigners([...signers, { name: '', email: '', role: '' }])
+  const removeSigner = (i) => setSigners(signers.filter((_, idx) => idx !== i))
+  const updateSigner = (i, field, value) =>
+    setSigners(signers.map((s, idx) => (idx === i ? { ...s, [field]: value } : s)))
 
   const handleSend = async () => {
-    if (!isProfile) {
-      toast.error('Sign in to send documents')
-      onRequireAuth?.('signup')
-      return
-    }
     if (!selectedTemplate) return toast.error('Select a template')
-    if (signers.some((signer) => !signer.email)) return toast.error('All signers need an email')
+    if (signers.some((s) => !s.email)) return toast.error('All signers need an email')
 
-    const template = selectedTemplateObj
-    const expected = template?.signee_count || template?.parties?.length || 1
-    if (signers.length !== expected) {
-      return toast.error(`Template expects ${expected} signee(s).`)
+    const expected = selectedTemplateObj?.signee_count || selectedTemplateObj?.parties?.length || 1
+    if (signers.length !== expected) return toast.error(`Template expects ${expected} signee(s).`)
+
+    if (identity?.mode === 'profile' && userPlan === 'free') {
+      if (usageCount === null) {
+        const count = await sbGetMonthlyUsage(identity.userId).catch(() => 0)
+        setUsageCount(count)
+        if (count >= FREE_LIMIT) {
+          toast.error(`Free plan limit reached (${FREE_LIMIT} sends/month). Upgrade to Pro for unlimited.`)
+          return
+        }
+      } else if (usageCount >= FREE_LIMIT) {
+        toast.error(`Free plan limit reached (${FREE_LIMIT} sends/month). Upgrade to Pro for unlimited.`)
+        return
+      }
     }
 
     setSending(true)
     try {
-      const payload = {
-        template_id: Number.parseInt(selectedTemplate, 10),
-        send_email: sendEmailInvites,
+      const res = await dsCreateSubmission({
+        template_id:    Number.parseInt(selectedTemplate, 10),
+        send_email:     sendEmailInvites,
         preserve_order: preserveOrder,
-        message: message || undefined,
-        submitters: signers.map((signer) => ({
-          name: signer.name || undefined,
-          email: signer.email,
-          role: signer.role || undefined,
-        })),
-      }
+        message:        message || undefined,
+        submitters:     signers.map((s) => ({ name: s.name || undefined, email: s.email, role: s.role || undefined })),
+      })
+      const invites   = res.data?.invites || []
+      const sentCount = invites.filter((i) => i.invite_sent).length
+      const linkCount = invites.filter((i) => i.invite_link).length
 
-      const response = await dsCreateSubmission(payload)
-      const invites = response.data?.invites || []
-      const sentCount = invites.filter((item) => item.invite_sent).length
-      const linkCount = invites.filter((item) => item.invite_link).length
-
-      if (!sendEmailInvites) {
+      if (!sendEmailInvites)
         toast.success(`Submission created. ${linkCount} signer link(s) ready.`)
-      } else if (preserveOrder && sentCount > 0) {
-        toast.success(`First signer invited. Next signer is invited automatically after each completion.`)
-      } else if (sentCount > 0) {
+      else if (preserveOrder && sentCount > 0)
+        toast.success('First signer invited. Next invited automatically after each completion.')
+      else if (sentCount > 0)
         toast.success(`Invite sent to ${sentCount} signer(s).`)
-      } else {
-        toast.success('Submission created. Email was not sent; use signer links from submissions.')
-      }
+      else
+        toast.success('Submission created. Use signer links from Submissions.')
 
+      if (identity?.mode === 'profile' && userPlan === 'free') {
+        await sbIncrementUsage(identity.userId, 'envelope_send').catch(() => {})
+        setUsageCount((c) => (c ?? 0) + 1)
+      }
       setSigners([{ name: '', email: '', role: '' }])
-      setMessage('')
-      setSelectedTemplate('')
-      setPreserveOrder(false)
-    } catch (error) {
-      toast.error(error.response?.data?.detail || 'Failed to send document')
+      setMessage(''); setSelectedTemplate(''); setPreserveOrder(false)
+    } catch (err) {
+      toast.error(err.response?.data?.detail || 'Failed to send document')
     } finally {
       setSending(false)
     }
@@ -102,50 +109,66 @@ export default function SendDocument({ identity, onRequireAuth }) {
     <div className="animate-fade-up max-w-4xl py-6">
       <div className="mb-8">
         <h1 className="section-title">Send Document</h1>
-        <p className="mt-1 text-sm text-ink-400">Send a template for signature via email</p>
+        <p className="mt-1 text-sm text-muted-foreground">Send a template for signature</p>
       </div>
 
-      {!isProfile && (
-        <div className="card mb-6 p-4">
-          <p className="text-sm text-ink-500">Guest mode is active. Sending and saved submissions require an account.</p>
+      {/* Usage indicator — free plan only */}
+      {identity?.mode === 'profile' && userPlan === 'free' && usageCount !== null && (
+        <div className={`mb-6 flex items-center gap-3 rounded-xl border px-4 py-3 text-sm ${
+          usageCount >= FREE_LIMIT
+            ? 'border-destructive/30 bg-destructive/10 text-destructive'
+            : 'border-border bg-secondary/40 text-foreground'
+        }`}>
+          <Zap className="h-4 w-4 shrink-0" />
+          <span className="flex-1">
+            {usageCount >= FREE_LIMIT
+              ? `Free plan limit reached (${FREE_LIMIT}/${FREE_LIMIT} sends used this month).`
+              : `${usageCount}/${FREE_LIMIT} document sends used this month.`}
+          </span>
+          {usageCount >= FREE_LIMIT && (
+            <a href="#pricing" onClick={(e) => { e.preventDefault(); window.dispatchEvent(new CustomEvent('navigate', { detail: 'pricing' })) }}
+              className="shrink-0 font-semibold text-primary hover:underline">
+              Upgrade
+            </a>
+          )}
         </div>
       )}
 
       <div className="space-y-6">
+        {/* Template selector */}
         <div className="card p-6">
-          <label className="mb-3 block text-sm font-display font-semibold text-ink-700">Select Template</label>
+          <label className="mb-3 block text-sm font-semibold text-foreground">Select Template</label>
           {loadingTemplates ? (
-            <div className="flex items-center gap-2 text-sm text-ink-400">
+            <div className="flex items-center gap-2 text-sm text-muted-foreground">
               <Loader2 className="h-4 w-4 animate-spin" />
-              Loading templates...
+              Loading templates…
             </div>
           ) : (
             <div className="relative">
               <select
                 className="input appearance-none pr-10"
                 value={selectedTemplate}
-                onChange={(event) => setSelectedTemplate(event.target.value)}
+                onChange={(e) => setSelectedTemplate(e.target.value)}
               >
-                <option value="">Choose a template...</option>
-                {templates.map((template) => (
-                  <option key={template.id} value={template.id}>
-                    {template.name} ({template.signee_count || template.parties?.length || 1} signee{(template.signee_count || template.parties?.length || 1) > 1 ? 's' : ''})
-                  </option>
-                ))}
+                <option value="">Choose a template…</option>
+                {templates.map((t) => {
+                  const count = t.signee_count || t.parties?.length || 1
+                  return (
+                    <option key={t.id} value={t.id}>
+                      {t.name} ({count} signee{count > 1 ? 's' : ''})
+                    </option>
+                  )
+                })}
               </select>
-              <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-400" />
+              <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             </div>
-          )}
-          {selectedTemplate && (
-            <p className="mt-2 text-xs text-ink-500">
-              This template requires {selectedTemplateObj?.signee_count || 1} signee(s) based on assigned parties.
-            </p>
           )}
         </div>
 
+        {/* Signers */}
         <div className="card p-6">
           <div className="mb-4 flex items-center justify-between">
-            <label className="text-sm font-display font-semibold text-ink-700">Signers</label>
+            <label className="text-sm font-semibold text-foreground">Signers</label>
             {!selectedTemplateObj && (
               <button onClick={addSigner} className="btn-secondary px-3 py-1.5 text-xs">
                 <Plus className="h-3.5 w-3.5" />
@@ -156,91 +179,63 @@ export default function SendDocument({ identity, onRequireAuth }) {
 
           <div className="space-y-4">
             {signers.map((signer, index) => (
-              <div key={index} className="space-y-3 rounded-xl bg-ink-50 p-4">
+              <div key={index} className="space-y-3 rounded-xl border border-border bg-secondary/30 p-4">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-display font-semibold uppercase tracking-wide text-ink-500">
+                  <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                     Signer {index + 1}
                   </span>
                   {!selectedTemplateObj && signers.length > 1 && (
-                    <button
-                      onClick={() => removeSigner(index)}
-                      className="text-ink-300 transition-colors hover:text-red-500"
-                    >
+                    <button onClick={() => removeSigner(index)} className="text-muted-foreground hover:text-destructive transition-smooth">
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>
                   )}
                 </div>
-
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <input
-                    className="input"
-                    placeholder="Full name"
-                    value={signer.name}
-                    onChange={(event) => updateSigner(index, 'name', event.target.value)}
-                  />
-                  <input
-                    className="input"
-                    placeholder="Email address *"
-                    type="email"
-                    value={signer.email}
-                    onChange={(event) => updateSigner(index, 'email', event.target.value)}
-                  />
+                  <input className="input" placeholder="Full name"
+                    value={signer.name} onChange={(e) => updateSigner(index, 'name', e.target.value)} />
+                  <input className="input" placeholder="Email address *" type="email"
+                    value={signer.email} onChange={(e) => updateSigner(index, 'email', e.target.value)} />
                 </div>
-
                 {selectedTemplateObj ? (
-                  <input
-                    className="input bg-ink-100"
-                    value={signer.role || templateParties[index] || `Signer ${index + 1}`}
-                    readOnly
-                  />
+                  <input className="input opacity-70" value={signer.role || templateParties[index] || `Signer ${index + 1}`} readOnly />
                 ) : (
-                  <input
-                    className="input"
-                    placeholder="Role (optional)"
-                    value={signer.role}
-                    onChange={(event) => updateSigner(index, 'role', event.target.value)}
-                  />
+                  <input className="input" placeholder="Role (optional)"
+                    value={signer.role} onChange={(e) => updateSigner(index, 'role', e.target.value)} />
                 )}
               </div>
             ))}
           </div>
         </div>
 
+        {/* Message + options */}
         <div className="card p-6">
-          <label className="mb-3 block text-sm font-display font-semibold text-ink-700">
-            Email Message <span className="font-normal text-ink-400">(optional)</span>
+          <label className="mb-3 block text-sm font-semibold text-foreground">
+            Email Message <span className="font-normal text-muted-foreground">(optional)</span>
           </label>
           <textarea
             className="input resize-none"
             rows={4}
-            placeholder="Add a personal note to the signers..."
+            placeholder="Add a personal note to the signers…"
             value={message}
-            onChange={(event) => setMessage(event.target.value)}
+            onChange={(e) => setMessage(e.target.value)}
           />
-          <label className="mt-3 flex items-center gap-2 text-sm text-ink-600">
-            <input
-              type="checkbox"
-              checked={sendEmailInvites}
-              onChange={(event) => setSendEmailInvites(event.target.checked)}
-            />
-            Send email invites to signees
-          </label>
-          <label className="mt-2 flex items-center gap-2 text-sm text-ink-600">
-            <input
-              type="checkbox"
-              checked={preserveOrder}
-              onChange={(event) => setPreserveOrder(event.target.checked)}
-            />
-            Preserve signing order (invite next signer only after previous completes)
-          </label>
+          <div className="mt-3 space-y-2">
+            <label className="flex items-center gap-2 text-sm text-foreground">
+              <input type="checkbox" checked={sendEmailInvites} onChange={(e) => setSendEmailInvites(e.target.checked)} />
+              Send email invites to signees
+            </label>
+            <label className="flex items-center gap-2 text-sm text-foreground">
+              <input type="checkbox" checked={preserveOrder} onChange={(e) => setPreserveOrder(e.target.checked)} />
+              Preserve signing order
+            </label>
+          </div>
         </div>
 
-        <button onClick={handleSend} disabled={sending || !isProfile} className="btn-primary w-full justify-center py-3">
+        <button onClick={handleSend} disabled={sending} className="btn-primary w-full justify-center py-3">
           {sending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-          {sending ? 'Sending...' : 'Send for Signature'}
+          {sending ? 'Sending…' : 'Send for Signature'}
         </button>
       </div>
     </div>
   )
 }
-

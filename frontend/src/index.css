@@ -2,77 +2,156 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ── CSS Variables (light mode) ── */
 @layer base {
+  :root {
+    --background:            220 14% 97%;   /* ink-50  */
+    --foreground:            218 21% 21%;   /* ink-700 */
+    --card:                  0 0% 100%;     /* white   */
+    --card-foreground:       218 21% 21%;
+    --popover:               0 0% 100%;
+    --popover-foreground:    218 21% 21%;
+    --primary:               142 76% 36%;   /* sage-600 */
+    --primary-foreground:    0 0% 100%;
+    --primary-glow:          142 69% 45%;
+    --secondary:             215 17% 94%;   /* ink-100 */
+    --secondary-foreground:  218 21% 28%;
+    --muted:                 215 15% 95%;
+    --muted-foreground:      215 14% 48%;   /* ink-400/500 */
+    --accent:                142 71% 45%;
+    --accent-foreground:     0 0% 100%;
+    --destructive:           0 70% 50%;
+    --destructive-foreground:0 0% 98%;
+    --border:                213 16% 89%;   /* ink-200 */
+    --input:                 213 16% 89%;
+    --ring:                  142 76% 36%;
+    --radius:                0.75rem;
+
+    --gradient-hero:   linear-gradient(135deg, hsl(142 76% 36%) 0%, hsl(142 69% 45%) 100%);
+    --gradient-soft:   linear-gradient(180deg, hsl(220 14% 97%) 0%, hsl(215 17% 94%) 100%);
+    --gradient-accent: linear-gradient(135deg, hsl(142 69% 45%) 0%, hsl(160 76% 40%) 100%);
+    --shadow-soft:     0 4px 20px -8px hsl(142 76% 36% / 0.15);
+    --shadow-elegant:  0 20px 50px -20px hsl(142 76% 36% / 0.28);
+    --shadow-glow:     0 0 60px hsl(142 69% 45% / 0.35);
+    --transition-smooth: all 0.35s cubic-bezier(0.4, 0, 0.2, 1);
+  }
+
+  /* ── CSS Variables (dark mode) ── */
+  .dark {
+    --background:            218 28% 13%;   /* near ink-800 */
+    --foreground:            220 14% 97%;   /* ink-50       */
+    --card:                  218 25% 17%;   /* ink-700/800  */
+    --card-foreground:       220 14% 97%;
+    --popover:               218 25% 17%;
+    --popover-foreground:    220 14% 97%;
+    --primary:               142 69% 50%;   /* brighter for dark bg */
+    --primary-foreground:    0 0% 100%;
+    --primary-glow:          142 69% 58%;
+    --secondary:             218 22% 22%;   /* ink-700 */
+    --secondary-foreground:  220 14% 92%;
+    --muted:                 218 20% 20%;
+    --muted-foreground:      215 12% 60%;
+    --accent:                142 69% 50%;
+    --accent-foreground:     0 0% 100%;
+    --destructive:           0 70% 55%;
+    --destructive-foreground:0 0% 98%;
+    --border:                218 20% 25%;
+    --input:                 218 20% 25%;
+    --ring:                  142 69% 50%;
+
+    --gradient-hero:   linear-gradient(135deg, hsl(142 69% 40%) 0%, hsl(142 69% 50%) 100%);
+    --gradient-soft:   linear-gradient(180deg, hsl(218 28% 13%) 0%, hsl(218 25% 17%) 100%);
+    --gradient-accent: linear-gradient(135deg, hsl(142 69% 50%) 0%, hsl(160 76% 44%) 100%);
+    --shadow-soft:     0 4px 20px -8px hsl(0 0% 0% / 0.4);
+    --shadow-elegant:  0 20px 50px -20px hsl(0 0% 0% / 0.6);
+    --shadow-glow:     0 0 60px hsl(142 69% 45% / 0.4);
+  }
+
+  * { @apply border-border; }
+
   body {
-    @apply m-0 bg-ink-50 text-ink-700 antialiased;
+    @apply bg-background text-foreground antialiased;
     font-family: "DM Sans", "Segoe UI", sans-serif;
   }
 
-  .dark body {
-    @apply bg-ink-800 text-ink-100;
-  }
+  h1, h2, h3, h4 { @apply tracking-tight; }
 }
 
+/* ── Component classes ── */
 @layer components {
   .card {
-    @apply rounded-2xl border border-ink-100 bg-white shadow-sm dark:border-ink-600 dark:bg-ink-700;
+    @apply rounded-2xl border border-border bg-card shadow-sm;
   }
 
   .input {
-    @apply w-full rounded-xl border border-ink-200 bg-white px-3 py-2 text-sm text-ink-700 outline-none transition focus:border-sage-400 focus:ring-2 focus:ring-sage-100 dark:border-ink-500 dark:bg-ink-800 dark:text-ink-100 dark:focus:ring-ink-600;
+    @apply w-full rounded-xl border border-input bg-card px-3 py-2 text-sm text-foreground outline-none
+           transition focus:border-primary focus:ring-2 focus:ring-primary/10
+           placeholder:text-muted-foreground;
   }
 
   .btn-primary {
-    @apply inline-flex items-center gap-2 rounded-xl bg-sage-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-sage-700;
+    @apply inline-flex cursor-pointer items-center gap-2 rounded-xl bg-primary px-4 py-2
+           text-sm font-semibold text-primary-foreground transition-all
+           hover:bg-primary/90 active:scale-[0.97]
+           disabled:cursor-not-allowed disabled:opacity-50;
   }
 
   .btn-secondary {
-    @apply inline-flex items-center gap-2 rounded-xl border border-ink-200 bg-white px-4 py-2 text-sm font-semibold text-ink-600 transition hover:bg-ink-50 dark:border-ink-500 dark:bg-ink-700 dark:text-ink-100 dark:hover:bg-ink-600;
+    @apply inline-flex cursor-pointer items-center gap-2 rounded-xl border border-border
+           bg-card px-4 py-2 text-sm font-semibold text-foreground transition-all
+           hover:bg-secondary active:scale-[0.97]
+           disabled:cursor-not-allowed disabled:opacity-50;
   }
 
   .section-title {
-    @apply font-display text-2xl font-bold tracking-tight text-ink-800 dark:text-ink-100;
+    @apply font-display text-2xl font-bold tracking-tight text-foreground;
   }
 
   .badge {
     @apply inline-flex items-center rounded-full px-2 py-1 text-xs font-medium capitalize;
   }
-
-  .badge-pending {
-    @apply badge bg-amber-100 text-amber-700;
-  }
-
-  .badge-completed {
-    @apply badge bg-emerald-100 text-emerald-700;
-  }
-
-  .badge-declined {
-    @apply badge bg-red-100 text-red-700;
-  }
-
-  .badge-expired {
-    @apply badge bg-ink-100 text-ink-500;
-  }
+  .badge-pending    { @apply badge bg-amber-100   text-amber-700; }
+  .badge-completed  { @apply badge bg-emerald-100 text-emerald-700; }
+  .badge-declined   { @apply badge bg-red-100     text-red-700; }
+  .badge-expired    { @apply badge bg-ink-100     text-ink-500; }
+  .badge-in_progress{ @apply badge bg-blue-100   text-blue-700; }
+  .badge-archived   { @apply badge bg-ink-200     text-ink-600; }
 }
 
+/* ── Utilities ── */
 @layer utilities {
-  .animate-fade-up {
-    animation: fade-up 0.3s ease-out;
+  .animate-fade-up  { animation: fade-up 0.25s ease-out; }
+  .animate-float    { animation: float 6s ease-in-out infinite; }
+  .bg-gradient-hero   { background: var(--gradient-hero); }
+  .bg-gradient-soft   { background: var(--gradient-soft); }
+  .bg-gradient-accent { background: var(--gradient-accent); }
+  .shadow-soft        { box-shadow: var(--shadow-soft); }
+  .shadow-elegant     { box-shadow: var(--shadow-elegant); }
+  .shadow-glow        { box-shadow: var(--shadow-glow); }
+  .transition-smooth  { transition: var(--transition-smooth); }
+  .text-balance       { text-wrap: balance; }
+  .scrollbar-hide {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
   }
+  .scrollbar-hide::-webkit-scrollbar { display: none; }
 }
 
 @keyframes fade-up {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+@keyframes float {
+  0%, 100% { transform: translateY(0); }
+  50%       { transform: translateY(-10px); }
 }
 
-/* Global dark-mode utility remapping for existing ink classes across pages */
+/* Subtle custom scrollbar */
+::-webkit-scrollbar { width: 5px; height: 5px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: hsl(var(--border)); border-radius: 9999px; }
+
+/* ── Dark mode overrides for legacy ink/white classes used in page components ── */
 .dark .text-ink-800 { color: #f7f8fa !important; }
 .dark .text-ink-700 { color: #eceff3 !important; }
 .dark .text-ink-600 { color: #dde3ea !important; }
@@ -80,16 +159,15 @@
 .dark .text-ink-400 { color: #a8b4c4 !important; }
 .dark .text-ink-300 { color: #96a3b6 !important; }
 
-.dark .bg-white { background-color: #2b3342 !important; }
-.dark .bg-white\/90 { background-color: rgb(43 51 66 / 0.9) !important; }
-.dark .bg-ink-50 { background-color: #2b3342 !important; }
-.dark .bg-ink-100 { background-color: #3e4759 !important; }
+.dark .bg-white        { background-color: #2b3342 !important; }
+.dark .bg-white\/90    { background-color: rgb(43 51 66 / 0.9) !important; }
+.dark .bg-ink-50       { background-color: #2b3342 !important; }
+.dark .bg-ink-100      { background-color: #3e4759 !important; }
 
-.dark .border-ink-100 { border-color: #3e4759 !important; }
-.dark .border-ink-200 { border-color: #596379 !important; }
-.dark .border-ink-300 { border-color: #7f8ba1 !important; }
+.dark .border-ink-100  { border-color: #3e4759 !important; }
+.dark .border-ink-200  { border-color: #596379 !important; }
+.dark .border-ink-300  { border-color: #7f8ba1 !important; }
 
 .dark input::placeholder,
-.dark textarea::placeholder {
-  color: #9aa7ba !important;
-}
+.dark textarea::placeholder { color: #9aa7ba !important; }
+.dark select { color-scheme: dark; }

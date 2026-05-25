@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Loader2, CheckCircle2, FileText, Download } from 'lucide-react'
-import toast from 'react-hot-toast'
+import toast from '../utils/toast'
 import { API_BASE, dsCompleteSigning, dsGetSigningInvite } from '../utils/api'
 
 function parseTokenFromPath() {

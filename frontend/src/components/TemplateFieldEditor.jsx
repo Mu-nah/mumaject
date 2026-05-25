@@ -19,7 +19,7 @@ import {
   AtSign,
   PenLine,
 } from 'lucide-react'
-import toast from 'react-hot-toast'
+import toast from '../utils/toast'
 import { dsCreateSubmission, dsGetTemplateBinary, dsGetTemplateFields, dsSaveTemplateFields } from '../utils/api'
 
 import 'react-pdf/dist/Page/AnnotationLayer.css'

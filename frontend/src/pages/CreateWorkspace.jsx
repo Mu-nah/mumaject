@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Building2, ChevronDown, Plus, Trash2 } from 'lucide-react'
-import toast from 'react-hot-toast'
+import toast from '../utils/toast'
+import { confirm } from '../utils/confirm'
 import {
   listWorkspaces,
   saveWorkspaces,
@@ -64,8 +65,8 @@ export default function CreateWorkspace({ identity, onRequireAuth, onNavigate })
     setActiveWorkspaceId(id)
   }
 
-  const removeWorkspace = (id) => {
-    if (!window.confirm('Delete this workspace?')) return
+  const removeWorkspace = async (id) => {
+    if (!await confirm('Delete this workspace?')) return
     const filtered = workspaces.filter((item) => item.id !== id)
     const fallback = filtered[0]?.id || null
     const updated = filtered.map((item, index) => ({ ...item, active: index === 0 }))
