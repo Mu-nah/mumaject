@@ -2,11 +2,11 @@ import { useRef, useState } from 'react'
 import toast from '../utils/toast'
 import {
   Sparkles, MessageSquare, FileSearch, FileSpreadsheet,
-  AlertTriangle, CheckCircle, AlertCircle, Send, Loader2,
-  Download, X, CornerDownRight, Plus, Trash2, Clock, Menu,
+  Send, Loader2,
+  Download, X, Plus, Trash2, Clock, Menu,
 } from 'lucide-react'
 import DropZone from '../components/DropZone'
-import { aiDocumentChat, aiContractReview, aiExtractInvoice, editorExtractText } from '../utils/api'
+import { aiDocumentChat, aiExtractInvoice, editorExtractText } from '../utils/api'
 import { formatDistanceToNow } from 'date-fns'
 
 const CHATS_KEY = 'dm_gpt_chats'
@@ -95,27 +95,6 @@ function downloadCsv(invoice) {
 }
 
 // ── shared sub-components ────────────────────────────────────────────────
-
-const STATUS_CFG = {
-  ok:      { label: 'OK',      cls: 'bg-green-100  text-green-700  dark:bg-green-900/30  dark:text-green-400'  },
-  warning: { label: 'Warning', cls: 'bg-yellow-100 text-yellow-700 dark:bg-yellow-900/30 dark:text-yellow-400' },
-  risk:    { label: 'Risk',    cls: 'bg-red-100    text-red-700    dark:bg-red-900/30    dark:text-red-400'    },
-}
-
-function StatusBadge({ status }) {
-  const cfg = STATUS_CFG[status] || STATUS_CFG.ok
-  return (
-    <span className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-semibold ${cfg.cls}`}>
-      {cfg.label}
-    </span>
-  )
-}
-
-const RISK_CFG = {
-  low:    { cls: 'bg-green-50  border-green-200  text-green-800  dark:bg-green-900/20  dark:border-green-800  dark:text-green-300',  Icon: CheckCircle  },
-  medium: { cls: 'bg-yellow-50 border-yellow-200 text-yellow-800 dark:bg-yellow-900/20 dark:border-yellow-800 dark:text-yellow-300', Icon: AlertCircle  },
-  high:   { cls: 'bg-red-50    border-red-200    text-red-800    dark:bg-red-900/20    dark:border-red-800    dark:text-red-300',    Icon: AlertTriangle },
-}
 
 function DocLabel({ label, onClear }) {
   return (
@@ -430,155 +409,6 @@ function DocumentChat() {
   )
 }
 
-// ── Contract Review ───────────────────────────────────────────────────────
-
-function ContractReview() {
-  const [docText,    setDocText]    = useState('')
-  const [docLabel,   setDocLabel]   = useState('')
-  const [filename,   setFilename]   = useState('')
-  const [extracting, setExtracting] = useState(false)
-  const [loading,    setLoading]    = useState(false)
-  const [report,     setReport]     = useState(null)
-
-  const clear = () => { setDocText(''); setDocLabel(''); setFilename(''); setReport(null) }
-
-  const handleDrop = async (files) => {
-    const file = files[0]
-    if (!file) return
-    setExtracting(true)
-    setReport(null)
-    try {
-      const text = await extractDocText(file)
-      if (!text.trim()) { toast.error('Could not extract text'); return }
-      setDocText(text)
-      setFilename(file.name)
-      setDocLabel(`${file.name} — ${text.length.toLocaleString()} chars`)
-    } catch {
-      toast.error('Failed to load document')
-    } finally {
-      setExtracting(false)
-    }
-  }
-
-  const analyze = async () => {
-    if (!docText) { toast.error('Upload a contract first'); return }
-    setLoading(true)
-    try {
-      const resp = await aiContractReview(docText, filename)
-      setReport(resp.data)
-    } catch (err) {
-      toast.error(err.response?.data?.detail || 'Analysis failed')
-    } finally {
-      setLoading(false)
-    }
-  }
-
-  const riskCfg  = RISK_CFG[report?.risk_level] || RISK_CFG.low
-  const RiskIcon = riskCfg.Icon
-
-  return (
-    <div className="space-y-4">
-      {docLabel ? (
-        <DocLabel label={docLabel} onClear={clear} />
-      ) : (
-        <DropZone
-          files={[]} onDrop={handleDrop} accept={ACCEPT_DOCS} multiple={false}
-          label={extracting ? 'Extracting…' : 'Drop your contract — PDF or Word'}
-          hint="AI flags risky clauses, missing terms, and gives plain-English recommendations"
-        />
-      )}
-
-      {docText && !report && (
-        <button onClick={analyze} disabled={loading} className="btn-primary w-full justify-center py-3">
-          {loading
-            ? <><Loader2 className="h-4 w-4 animate-spin" />Analyzing contract…</>
-            : <><Sparkles className="h-4 w-4" />Analyze Contract</>}
-        </button>
-      )}
-
-      {report && (
-        <div className="space-y-5">
-          {/* Risk banner */}
-          <div className={`rounded-xl border p-4 ${riskCfg.cls}`}>
-            <div className="flex items-start gap-3">
-              <RiskIcon className="mt-0.5 h-5 w-5 shrink-0" />
-              <div className="min-w-0">
-                <p className="font-semibold text-sm sm:text-base">
-                  {(report.risk_level || 'unknown').toUpperCase()} RISK
-                  <span className="ml-2 font-normal opacity-75 text-xs sm:text-sm">
-                    Score: {report.overall_score ?? '–'}/100
-                  </span>
-                </p>
-                <p className="mt-1.5 text-sm leading-relaxed">{stripMd(report.summary)}</p>
-              </div>
-            </div>
-          </div>
-
-          {/* Clauses */}
-          {report.clauses?.length > 0 && (
-            <div>
-              <h3 className="mb-3 text-sm font-bold text-foreground">Clauses Found</h3>
-              <div className="space-y-2">
-                {report.clauses.map((clause, i) => (
-                  <div key={i} className="rounded-xl border border-border bg-secondary/30 p-3 sm:p-4">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="font-medium text-sm text-foreground">{clause.title}</p>
-                      <StatusBadge status={clause.status} />
-                    </div>
-                    {clause.excerpt && (
-                      <p className="mt-2 line-clamp-2 text-xs italic text-muted-foreground">
-                        "{clause.excerpt}"
-                      </p>
-                    )}
-                    {clause.note && (
-                      <p className="mt-1.5 text-xs text-foreground leading-relaxed">{stripMd(clause.note)}</p>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Missing clauses */}
-          {report.missing_clauses?.length > 0 && (
-            <div>
-              <h3 className="mb-3 text-sm font-bold text-foreground">Missing Clauses</h3>
-              <ul className="space-y-2">
-                {report.missing_clauses.map((c, i) => (
-                  <li key={i} className="flex items-start gap-2 text-sm text-muted-foreground">
-                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-yellow-500" />
-                    {c}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-
-          {/* Recommendations */}
-          {report.recommendations?.length > 0 && (
-            <div>
-              <h3 className="mb-3 text-sm font-bold text-foreground">Recommendations</h3>
-              <ul className="space-y-2">
-                {report.recommendations.map((r, i) => (
-                  <li key={i} className="flex items-start gap-2 text-sm text-foreground leading-relaxed">
-                    <CornerDownRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" />
-                    {stripMd(r)}
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-
-          <button onClick={clear} className="btn-secondary w-full justify-center">
-            <X className="h-4 w-4" />
-            Clear &amp; Start Over
-          </button>
-        </div>
-      )}
-    </div>
-  )
-}
-
 // ── Invoice Extractor ─────────────────────────────────────────────────────
 
 function InvoiceExtractor() {
@@ -723,9 +553,8 @@ function InvoiceExtractor() {
 // ── Main AiTools Page ─────────────────────────────────────────────────────
 
 const TABS = [
-  { id: 'chat',     label: 'Document Chat',     shortLabel: 'Chat',     icon: MessageSquare,   component: DocumentChat     },
-  { id: 'contract', label: 'Contract Review',   shortLabel: 'Contract', icon: FileSearch,      component: ContractReview   },
-  { id: 'invoice',  label: 'Invoice Extractor', shortLabel: 'Invoice',  icon: FileSpreadsheet, component: InvoiceExtractor },
+  { id: 'chat',    label: 'Document Chat',     shortLabel: 'Chat',    icon: MessageSquare,   component: DocumentChat     },
+  { id: 'invoice', label: 'Invoice Extractor', shortLabel: 'Invoice', icon: FileSpreadsheet, component: InvoiceExtractor },
 ]
 
 export default function AiTools() {
@@ -740,7 +569,7 @@ export default function AiTools() {
       <div className="mb-5">
         <h1 className="section-title">Doc GPT</h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Chat with documents, review contracts, and extract invoice data.
+          Chat with documents and extract invoice data.
         </p>
       </div>
 

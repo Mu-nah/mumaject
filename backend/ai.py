@@ -68,11 +68,29 @@ def _call_llm(messages: list, system: str | None = None, max_tokens: int = 1024)
 
 def extract_json(text: str) -> dict:
     text = text.strip()
-    if "```" in text:
-        start = text.find("{")
-        end   = text.rfind("}") + 1
-        text  = text[start:end] if start != -1 else text
-    return json.loads(text)
+
+    # 1. Direct parse (model returned clean JSON)
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        pass
+
+    # 2. Strip markdown code fences  ```json … ```  or  ``` … ```
+    import re as _re
+    fence = _re.search(r"```(?:json)?\s*([\s\S]*?)```", text)
+    if fence:
+        try:
+            return json.loads(fence.group(1).strip())
+        except json.JSONDecodeError:
+            pass
+
+    # 3. Extract the outermost { … } block (handles leading/trailing prose)
+    start = text.find("{")
+    end   = text.rfind("}") + 1
+    if start != -1 and end > start:
+        return json.loads(text[start:end])
+
+    raise json.JSONDecodeError("No valid JSON found in model response", text, 0)
 
 
 # ── models ─────────────────────────────────────────────────────────────────────
@@ -149,7 +167,7 @@ Return ONLY valid JSON:
 Include all major clauses found. Flag missing standard clauses. Be specific. No markdown in any field."""
 
     try:
-        return extract_json(_call_llm([{"role": "user", "content": prompt}], max_tokens=2048))
+        return extract_json(_call_llm([{"role": "user", "content": prompt}], max_tokens=4096))
     except json.JSONDecodeError:
         raise HTTPException(status_code=500, detail="AI returned malformed response")
 
@@ -199,8 +217,22 @@ async def extract_invoice(
 
     system = f"You extract structured invoice data and return ONLY valid JSON matching this schema:\n{schema}\nUse null for missing fields."
 
+    def _to_float(v: object) -> float:
+        try:
+            return float(str(v).replace(",", "").replace("$", "").strip() or 0)
+        except (ValueError, TypeError):
+            return 0.0
+
     try:
-        return extract_json(_call_llm(messages, system=system, max_tokens=1500))
+        result = extract_json(_call_llm(messages, system=system, max_tokens=1500))
+        for field in ("subtotal", "tax", "discount", "total"):
+            if result.get(field) is not None:
+                result[field] = _to_float(result[field])
+        for item in result.get("line_items") or []:
+            for f in ("quantity", "unit_price", "amount"):
+                if item.get(f) is not None:
+                    item[f] = _to_float(item[f])
+        return result
     except json.JSONDecodeError:
         raise HTTPException(status_code=500, detail="AI returned malformed response")
 
@@ -222,7 +254,13 @@ async def write_assist(payload: WriteAssistPayload):
     if not payload.text.strip():
         raise HTTPException(status_code=400, detail="No text provided")
 
-    instruction = ACTION_PROMPTS.get(payload.action, ACTION_PROMPTS["improve"])
+    if payload.action not in ACTION_PROMPTS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unknown action '{payload.action}'. Valid: {', '.join(sorted(ACTION_PROMPTS))}",
+        )
+
+    instruction = ACTION_PROMPTS[payload.action]
     instruction = instruction.replace("{language}", payload.language)
 
     prompt = f"""{instruction}

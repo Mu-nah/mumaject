@@ -13,90 +13,225 @@ from typing import Optional
 from urllib.parse import urlparse
 import re
 import httpx
+import shutil
 
 router = APIRouter()
+
+
+# ─── Shared helpers ───────────────────────────────────────────────────────────
+
+def _find_libreoffice() -> Optional[str]:
+    for cmd in ("libreoffice", "soffice"):
+        if shutil.which(cmd):
+            return cmd
+    for path in [
+        r"C:\Program Files\LibreOffice\program\soffice.exe",
+        r"C:\Program Files (x86)\LibreOffice\program\soffice.exe",
+        "/Applications/LibreOffice.app/Contents/MacOS/soffice",
+    ]:
+        if os.path.exists(path):
+            return path
+    return None
+
+
+def _image_media_type(data: bytes) -> str:
+    if data[:4] == b"\x89PNG":
+        return "image/png"
+    if data[:2] == b"\xff\xd8":
+        return "image/jpeg"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return "image/gif"
+    return "image/png"
+
+
+def _ocr_image_via_ai(content: bytes) -> str:
+    import base64
+    anthropic_key = (os.getenv("ANTHROPIC_API_KEY") or "").strip()
+    openai_key    = (os.getenv("OPENAI_API_KEY") or "").strip()
+    b64           = base64.standard_b64encode(content).decode()
+    media         = _image_media_type(content)
+
+    if anthropic_key:
+        try:
+            import anthropic as _anthropic
+            resp = _anthropic.Anthropic(api_key=anthropic_key).messages.create(
+                model="claude-haiku-4-5-20251001",
+                max_tokens=2048,
+                messages=[{"role": "user", "content": [
+                    {"type": "image", "source": {"type": "base64", "media_type": media, "data": b64}},
+                    {"type": "text",  "text": "Extract all text from this image. Return only the extracted text, nothing else."},
+                ]}],
+            )
+            return resp.content[0].text.strip()
+        except Exception:
+            pass
+
+    if openai_key:
+        try:
+            import openai as _openai
+            resp = _openai.OpenAI(api_key=openai_key).chat.completions.create(
+                model="gpt-4o-mini",
+                max_tokens=2048,
+                messages=[{"role": "user", "content": [
+                    {"type": "image_url", "image_url": {"url": f"data:{media};base64,{b64}"}},
+                    {"type": "text",      "text": "Extract all text from this image. Return only the extracted text, nothing else."},
+                ]}],
+            )
+            return resp.choices[0].message.content.strip()
+        except Exception:
+            pass
+
+    raise HTTPException(
+        status_code=500,
+        detail="OCR requires Tesseract (not installed). Add ANTHROPIC_API_KEY or OPENAI_API_KEY to backend/.env for AI-based OCR fallback.",
+    )
+
+
+def _docx_to_pdf_python(content: bytes) -> bytes:
+    from docx import Document as _Doc
+    from reportlab.lib.pagesizes import A4
+    from reportlab.pdfgen import canvas as _canvas
+
+    doc   = _Doc(io.BytesIO(content))
+    lines = [p.text or "" for p in doc.paragraphs]
+    buf   = io.BytesIO()
+    width, height = A4
+    left, top, lh, maxw = 50, height - 50, 14, 90
+    pdf = _canvas.Canvas(buf, pagesize=A4)
+    y   = top
+    pdf.setFont("Helvetica", 11)
+    for raw in lines:
+        for chunk in (wrap(raw, width=maxw) if raw.strip() else [""]):
+            if y < 50:
+                pdf.showPage()
+                pdf.setFont("Helvetica", 11)
+                y = top
+            pdf.drawString(left, y, chunk)
+            y -= lh
+    pdf.save()
+    buf.seek(0)
+    return buf.read()
+
+
+def _xlsx_to_pdf_python(content: bytes) -> bytes:
+    import openpyxl
+    from reportlab.lib.pagesizes import landscape, A4
+    from reportlab.pdfgen import canvas as _canvas
+
+    wb  = openpyxl.load_workbook(io.BytesIO(content), read_only=True, data_only=True)
+    buf = io.BytesIO()
+    lw, lh = landscape(A4)
+    pdf = _canvas.Canvas(buf, pagesize=landscape(A4))
+
+    for sheet_name in wb.sheetnames:
+        ws       = wb[sheet_name]
+        max_col  = ws.max_column or 1
+        col_w    = min((lw - 80) / max(max_col, 1), 120)
+        y        = lh - 40
+        pdf.setFont("Helvetica-Bold", 11)
+        pdf.drawString(40, y, sheet_name)
+        pdf.setFont("Helvetica", 7)
+        y -= 16
+        for row_idx, row in enumerate(ws.iter_rows(values_only=True)):
+            if y < 40:
+                pdf.showPage()
+                pdf.setFont("Helvetica", 7)
+                y = lh - 40
+            x = 40
+            for cell in row:
+                text = str(cell)[:18] if cell is not None else ""
+                pdf.drawString(x, y, text)
+                x += col_w
+                if x > lw - 40:
+                    break
+            y -= 12
+            if row_idx >= 500:
+                break
+        pdf.showPage()
+
+    pdf.save()
+    buf.seek(0)
+    return buf.read()
+
 
 # ─── Word → PDF ───────────────────────────────────────────────────────────────
 
 @router.post("/docx-to-pdf")
 async def docx_to_pdf(file: UploadFile = File(...)):
-    try:
-        from docx2pdf import convert as docx2pdf_convert
-    except ImportError:
-        # Fallback: use python-docx + reportlab for basic conversion
-        pass
+    content  = await file.read()
+    stem     = Path(file.filename or "document").stem
+    out_name = stem + ".pdf"
+
+    lo = _find_libreoffice()
+    if lo:
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                in_path  = os.path.join(tmpdir, file.filename or "input.docx")
+                out_path = os.path.join(tmpdir, stem + ".pdf")
+                with open(in_path, "wb") as f:
+                    f.write(content)
+                res = subprocess.run(
+                    [lo, "--headless", "--convert-to", "pdf", "--outdir", tmpdir, in_path],
+                    capture_output=True, text=True, timeout=30,
+                )
+                if res.returncode == 0 and os.path.exists(out_path):
+                    pdf_bytes = open(out_path, "rb").read()
+                    return StreamingResponse(
+                        io.BytesIO(pdf_bytes), media_type="application/pdf",
+                        headers={"Content-Disposition": f'attachment; filename="{out_name}"'},
+                    )
+        except Exception:
+            pass
 
     try:
-        import subprocess, tempfile, shutil
-
-        content = await file.read()
-        with tempfile.TemporaryDirectory() as tmpdir:
-            input_path = os.path.join(tmpdir, file.filename)
-            output_path = os.path.join(tmpdir, file.filename.replace(".docx", ".pdf").replace(".doc", ".pdf"))
-
-            with open(input_path, "wb") as f:
-                f.write(content)
-
-            # Try LibreOffice first
-            result = subprocess.run(
-                ["libreoffice", "--headless", "--convert-to", "pdf", "--outdir", tmpdir, input_path],
-                capture_output=True, text=True, timeout=30
-            )
-
-            if result.returncode != 0:
-                raise HTTPException(status_code=500, detail="LibreOffice conversion failed. Ensure LibreOffice is installed.")
-
-            with open(output_path, "rb") as f:
-                pdf_bytes = f.read()
-
-        filename = file.filename.rsplit(".", 1)[0] + ".pdf"
+        pdf_bytes = _docx_to_pdf_python(content)
         return StreamingResponse(
-            io.BytesIO(pdf_bytes),
-            media_type="application/pdf",
-            headers={"Content-Disposition": f'attachment; filename="{filename}"'}
+            io.BytesIO(pdf_bytes), media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{out_name}"'},
         )
-    except FileNotFoundError:
-        raise HTTPException(status_code=500, detail="LibreOffice not found. Install it: sudo apt install libreoffice")
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=f"Conversion failed: {e}")
 
 
 # ─── Excel → PDF ──────────────────────────────────────────────────────────────
 
 @router.post("/xlsx-to-pdf")
 async def xlsx_to_pdf(file: UploadFile = File(...)):
+    content  = await file.read()
+    stem     = Path(file.filename or "spreadsheet").stem
+    out_name = stem + ".pdf"
+
+    lo = _find_libreoffice()
+    if lo:
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                in_path  = os.path.join(tmpdir, file.filename or "input.xlsx")
+                out_path = os.path.join(tmpdir, stem + ".pdf")
+                with open(in_path, "wb") as f:
+                    f.write(content)
+                res = subprocess.run(
+                    [lo, "--headless", "--convert-to", "pdf", "--outdir", tmpdir, in_path],
+                    capture_output=True, text=True, timeout=30,
+                )
+                if res.returncode == 0 and os.path.exists(out_path):
+                    pdf_bytes = open(out_path, "rb").read()
+                    return StreamingResponse(
+                        io.BytesIO(pdf_bytes), media_type="application/pdf",
+                        headers={"Content-Disposition": f'attachment; filename="{out_name}"'},
+                    )
+        except Exception:
+            pass
+
     try:
-        import subprocess, tempfile
-
-        content = await file.read()
-        with tempfile.TemporaryDirectory() as tmpdir:
-            input_path = os.path.join(tmpdir, file.filename)
-            output_path = os.path.join(tmpdir, file.filename.rsplit(".", 1)[0] + ".pdf")
-
-            with open(input_path, "wb") as f:
-                f.write(content)
-
-            result = subprocess.run(
-                ["libreoffice", "--headless", "--convert-to", "pdf", "--outdir", tmpdir, input_path],
-                capture_output=True, text=True, timeout=30
-            )
-
-            if result.returncode != 0:
-                raise HTTPException(status_code=500, detail="Conversion failed.")
-
-            with open(output_path, "rb") as f:
-                pdf_bytes = f.read()
-
-        filename = file.filename.rsplit(".", 1)[0] + ".pdf"
+        pdf_bytes = _xlsx_to_pdf_python(content)
         return StreamingResponse(
-            io.BytesIO(pdf_bytes),
-            media_type="application/pdf",
-            headers={"Content-Disposition": f'attachment; filename="{filename}"'}
+            io.BytesIO(pdf_bytes), media_type="application/pdf",
+            headers={"Content-Disposition": f'attachment; filename="{out_name}"'},
         )
-    except FileNotFoundError:
-        raise HTTPException(status_code=500, detail="LibreOffice not found.")
     except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=f"Conversion failed: {e}")
 
 
 # ─── Images → PDF ─────────────────────────────────────────────────────────────
@@ -234,10 +369,12 @@ def _extract_text_from_image_bytes(content: bytes) -> str:
     try:
         from PIL import Image
         import pytesseract
-    except ImportError:
-        raise HTTPException(status_code=500, detail="OCR dependencies missing. Install pytesseract and Tesseract OCR engine.")
-    image = Image.open(io.BytesIO(content)).convert("RGB")
-    return (pytesseract.image_to_string(image) or "").strip()
+        image = Image.open(io.BytesIO(content)).convert("RGB")
+        return (pytesseract.image_to_string(image) or "").strip()
+    except Exception as exc:
+        if "tesseract" in str(exc).lower():
+            return _ocr_image_via_ai(content)
+        raise HTTPException(status_code=500, detail=f"Image OCR failed: {exc}")
 
 
 def _extract_text_from_docx_bytes(content: bytes) -> str:
@@ -350,7 +487,10 @@ async def any_to_ocr(
     if not output_text:
         raise HTTPException(status_code=400, detail="No text could be extracted from the provided input.")
 
-    normalized = (output_format or "txt").strip().lower()
+    normalized = (output_format or "json").strip().lower()
+    if normalized == "json":
+        return {"text": output_text}
+
     if normalized == "txt":
         return StreamingResponse(
             io.BytesIO(output_text.encode("utf-8")),
@@ -393,7 +533,7 @@ async def any_to_ocr(
             headers={"Content-Disposition": 'attachment; filename="ocr-output.pdf"'},
         )
 
-    raise HTTPException(status_code=400, detail="output_format must be txt or pdf")
+    raise HTTPException(status_code=400, detail="output_format must be json, txt, or pdf")
 
 
 def _safe_stem(filename: str, fallback: str = "edited-document") -> str:

@@ -149,13 +149,13 @@ function PlanCard({ plan, identity, currentPlan, onUpgrade, upgrading }) {
   )
 }
 
-export default function Pricing({ identity }) {
+export default function Pricing({ identity, onRequireAuth }) {
   const [upgrading, setUpgrading] = useState(null)
   const currentPlan = 'free' // TODO: read from supabase user_subscriptions
 
   const handleUpgrade = async (planId) => {
     if (!identity || identity.mode !== 'profile') {
-      toast.error('Sign in first to upgrade')
+      onRequireAuth?.('login')
       return
     }
     setUpgrading(planId)
